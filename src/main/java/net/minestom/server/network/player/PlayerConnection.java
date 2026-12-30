@@ -109,6 +109,20 @@ public abstract class PlayerConnection {
         return MinecraftServer.PROTOCOL_VERSION;
     }
 
+    // The handshake and packet codec use the backend protocol. These values describe the frontend.
+    private int clientProtocol = MinecraftServer.PROTOCOL_VERSION;
+    private String clientVersion = MinecraftServer.VERSION_NAME;
+
+    public final void setClientVersion(int protocol, String version) {
+        clientProtocol = protocol;
+        clientVersion = version;
+    }
+
+    public final int clientProtocol() { return clientProtocol; }
+
+    public final String clientVersion() { return clientVersion; }
+
+
     /**
      * Gets the server address that the client used to connect.
      * <p>

@@ -91,8 +91,6 @@ public class LivingEntity extends Entity implements EquipmentHandler {
      */
     private int remainingFireTicks;
 
-    private Team team;
-
     private int arrowCount;
     private float health = 1F;
 
@@ -667,46 +665,6 @@ public class LivingEntity extends Entity implements EquipmentHandler {
         return new EntityAttributesPacket(getEntityId(), properties);
     }
 
-    /**
-     * Changes the {@link Team} for the entity.
-     *
-     * @param team The new team
-     */
-    public void setTeam(@Nullable Team team) {
-        if (this.team == team) return;
-        String member = this instanceof Player player ? player.getUsername() : getUuid().toString();
-        if (this.team != null) {
-            this.team.removeMember(member);
-        }
-        this.team = team;
-        if (team != null) {
-            team.addMember(member);
-        }
-    }
-
-    /**
-     * Gets the {@link Team} of the entity.
-     *
-     * @return the {@link Team}
-     */
-    public @Nullable Team getTeam() {
-        return team;
-    }
-
-    /**
-     * Gets the target (not-air) block position of the entity.
-     *
-     * @param maxDistance The max distance to scan before returning null
-     * @return The block position targeted by this entity, null if non are found
-     */
-    public @Nullable Point getTargetBlockPosition(int maxDistance) {
-        Iterator<Point> it = new BlockIterator(this, maxDistance);
-        while (it.hasNext()) {
-            final Point position = it.next();
-            if (!getInstance().getBlock(position).air()) return position;
-        }
-        return null;
-    }
 
     /**
      * Gets {@link EntityMeta} of this entity casted to {@link LivingEntityMeta}.

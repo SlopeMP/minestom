@@ -72,6 +72,7 @@ import net.minestom.server.network.packet.server.play.data.PositionPath;
 import net.minestom.server.potion.Potion;
 import net.minestom.server.potion.PotionEffect;
 import net.minestom.server.potion.TimedPotion;
+import net.minestom.server.scoreboard.Team;
 import net.minestom.server.property.ServerProperties;
 import net.minestom.server.snapshot.EntitySnapshot;
 import net.minestom.server.snapshot.SnapshotImpl;
@@ -107,6 +108,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -230,6 +232,8 @@ public class Entity implements Viewable, Tickable, Schedulable, Snapshotable, Ev
     protected EntityMeta entityMeta;
 
     private final List<TimedPotion> effects = new CopyOnWriteArrayList<>();
+
+    private Team team;
 
     // Tick related
     private long ticks;
@@ -1141,6 +1145,32 @@ public class Entity implements Viewable, Tickable, Schedulable, Snapshotable, Ev
     }
 
     /**
+     * Changes the {@link Team} for the entity.
+     *
+     * @param team The new team
+     */
+    public void setTeam(@Nullable Team team) {
+        if (this.team == team) return;
+        String member = this instanceof Player player ? player.getUsername() : getUuid().toString();
+        if (this.team != null) {
+            this.team.removeMember(member);
+        }
+        this.team = team;
+        if (team != null) {
+            team.addMember(member);
+        }
+    }
+
+    /**
+     * Gets the {@link Team} of the entity.
+     *
+     * @return the {@link Team}
+     */
+    public @Nullable Team getTeam() {
+        return team;
+    }
+
+    /**
      * Gets the entities that this entity is leashing.
      *
      * @return an unmodifiable list containing all the leashed entities
@@ -1888,6 +1918,17 @@ public class Entity implements Viewable, Tickable, Schedulable, Snapshotable, Ev
      * @return resulting entity whether there're any, null otherwise.
      */
     public @Nullable Entity getLineOfSightEntity(double range, Predicate<? super Entity> predicate) {
+        return getLineOfSightEntity(range, predicate, false);
+    }
+
+    /**
+     * Gets first entity on the line of sight of the current one that matches the given predicate.
+     *
+     * @param range     max length of the line of sight of the current entity to be checked.
+     * @param predicate optional predicate
+     * @return resulting entity whether there're any, null otherwise.
+     */
+    public @Nullable Entity getLineOfSightEntity(double range, Predicate<? super Entity> predicate, boolean ignoreBlocks) {
         Instance instance = getInstance();
         if (instance == null) {
             return null;
@@ -1898,14 +1939,29 @@ public class Entity implements Viewable, Tickable, Schedulable, Snapshotable, Ev
         final Predicate<Entity> finalPredicate = e -> e != this
                 && e.boundingBox.boundingBoxRayIntersectionCheck(startAsVec, position.direction(), e.position)
                 && predicate.test(e)
-                && CollisionUtils.isLineOfSightReachingShape(instance, currentChunk, start,
-                e.position.withY(e.position.y() + e.getEyeHeight()), e.boundingBox, e.position);
+                && (ignoreBlocks || CollisionUtils.isLineOfSightReachingShape(instance, currentChunk, start,
+                e.position.withY(e.position.y() + e.getEyeHeight()), e.boundingBox, e.position));
 
         Optional<Entity> nearby = instance.getNearbyEntities(position, range).stream()
                 .filter(finalPredicate)
                 .min(Comparator.comparingDouble(e -> e.getDistanceSquared(this)));
 
         return nearby.orElse(null);
+    }
+
+    /**
+     * Gets the target (not-air) block position of the entity.
+     *
+     * @param maxDistance The max distance to scan before returning null
+     * @return The block position targeted by this entity, null if non are found
+     */
+    public @Nullable Point getTargetBlockPosition(double maxDistance) {
+        Iterator<Point> it = new BlockIterator(this, maxDistance);
+        while (it.hasNext()) {
+            final Point position = it.next();
+            if (!getInstance().getBlock(position).air()) return position;
+        }
+        return null;
     }
 
     @Override

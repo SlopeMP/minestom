@@ -11,15 +11,10 @@ import org.jetbrains.annotations.UnknownNullability;
 import java.io.EOFException;
 import java.io.IOException;
 import java.net.InetSocketAddress;
-import java.net.ProtocolFamily;
 import java.net.Socket;
 import java.net.SocketAddress;
-import java.net.StandardProtocolFamily;
-import java.net.UnixDomainSocketAddress;
 import java.nio.channels.ClosedChannelException;
-import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
-import java.nio.file.Files;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -29,7 +24,6 @@ public final class Server {
 
     private final PacketParser.Client packetParser;
 
-    private @UnknownNullability ServerSocketChannel serverSocket;
     private @UnknownNullability SocketAddress socketAddress;
     private @UnknownNullability String address;
     private int port;
@@ -42,89 +36,45 @@ public final class Server {
         this(PacketVanilla.CLIENT_PACKET_PARSER);
     }
 
+    /** The proxy owns the listener. Minestom consumes only local byte streams. */
+    public static final class LocalAddress extends SocketAddress {
+        private final InetSocketAddress frontend;
+
+        public LocalAddress(InetSocketAddress frontend) {
+            this.frontend = frontend;
+        }
+    }
+
     @ApiStatus.Internal
     public void init(SocketAddress address) throws IOException {
-        ProtocolFamily family;
-        switch (address) {
-            case InetSocketAddress inetSocketAddress -> {
-                this.address = inetSocketAddress.getHostString();
-                this.port = inetSocketAddress.getPort();
-                family = inetSocketAddress.getAddress().getAddress().length == 4 ? StandardProtocolFamily.INET : StandardProtocolFamily.INET6;
-            }
-            case UnixDomainSocketAddress unixDomainSocketAddress -> {
-                this.address = "unix://" + unixDomainSocketAddress.getPath();
-                this.port = 0;
-                family = StandardProtocolFamily.UNIX;
-            }
-            default ->
-                    throw new IllegalArgumentException("Address must be an InetSocketAddress or a UnixDomainSocketAddress");
-        }
-
-        ServerSocketChannel server = ServerSocketChannel.open(family);
-        server.bind(address);
-        this.serverSocket = server;
+        if (!(address instanceof LocalAddress local)) throw new IOException("Expected embedded transport");
         this.socketAddress = address;
-
-        if (address instanceof InetSocketAddress && port == 0) {
-            port = server.socket().getLocalPort();
-        }
+        this.address = local.frontend.getHostString();
+        this.port = local.frontend.getPort();
     }
 
     @ApiStatus.Internal
     public void start() {
-        Thread.ofVirtual().name("Ms-Socket-Server").start(() -> {
-            // Use named thread builders for logging
-            var readBuilder = Thread.ofVirtual().name("Ms-Socket-Reader-", 0);
-            var writeBuilder = Thread.ofVirtual().name("Ms-Socket-Writer-", 0);
-            final var serverSocket = Objects.requireNonNull(this.serverSocket, "Not bound did you forget to call #init?");
-            while (!stop) {
-                final SocketChannel client;
-                try {
-                    client = serverSocket.accept();
-                } catch (ClosedChannelException _) {
-                    break; // We are exiting, bye bye!
-                } catch (IOException e) {
-                    if (!ServerProperties.SUPPRESS_CONNECTION_ACCEPT_ERRORS.get())
-                        MinecraftServer.getExceptionManager().handleException(e);
-                    continue;
-                }
-
-                AtomicReference<@UnknownNullability PlayerSocketConnection> reference = new AtomicReference<>(null);
-                try {
-                    configureSocket(client);
-                    Thread readThread = readBuilder.unstarted(() -> playerReadLoop(reference.get()));
-                    Thread writeThread = writeBuilder.unstarted(() -> playerWriteLoop(reference.get()));
-                    PlayerSocketConnection connection = connectionFactory.create(client, client.getRemoteAddress(), readThread, writeThread);
-
-                    if (connection == null) {
-                        client.close(); // Rejected by the factory
-                        continue;
-                    }
-
-                    reference.set(connection);
-                    readThread.start();
-                    writeThread.start();
-                } catch (IOException | RuntimeException e) {
-                    if (!ServerProperties.SUPPRESS_CONNECTION_ACCEPT_ERRORS.get())
-                        MinecraftServer.getExceptionManager().handleException(e);
-                    try {
-                        client.close();
-                    } catch (IOException _) {
-                        // Nothing more we can do, drop the connection
-                    }
-                }
-            }
-        });
+        Objects.requireNonNull(socketAddress);
     }
 
-    private static void configureSocket(SocketChannel channel) throws IOException {
-        if (channel.getLocalAddress() instanceof InetSocketAddress) {
-            Socket socket = channel.socket();
-            socket.setSendBufferSize(ServerProperties.SOCKET_SEND_BUFFER_SIZE.get());
-            socket.setReceiveBufferSize(ServerProperties.SOCKET_RECEIVE_BUFFER_SIZE.get());
-            socket.setTcpNoDelay(ServerProperties.SOCKET_NO_DELAY.get());
-            socket.setSoTimeout(ServerProperties.SOCKET_TIMEOUT.get());
+    public void accept(SocketChannel client, int protocol, String version) throws IOException {
+        if (!isOpen() || !client.isOpen()) {
+            client.close();
+            return;
         }
+        var reference = new AtomicReference<PlayerSocketConnection>();
+        var reader = Thread.ofVirtual().name("Ms-Socket-Reader").unstarted(() -> playerReadLoop(reference.get()));
+        var writer = Thread.ofVirtual().name("Ms-Socket-Writer").unstarted(() -> playerWriteLoop(reference.get()));
+        var connection = connectionFactory.create(client, client.getRemoteAddress(), reader, writer);
+        if (connection == null) {
+            client.close();
+            return;
+        }
+        connection.setClientVersion(protocol, version);
+        reference.set(connection);
+        reader.start();
+        writer.start();
     }
 
     private void playerReadLoop(PlayerSocketConnection connection) {
@@ -191,18 +141,6 @@ public final class Server {
 
     public void stop() {
         this.stop = true;
-        try {
-            final var serverSocket = this.serverSocket;
-            if (serverSocket != null) {
-                serverSocket.close();
-            }
-
-            if (socketAddress instanceof UnixDomainSocketAddress unixDomainSocketAddress) {
-                Files.deleteIfExists(unixDomainSocketAddress.getPath());
-            }
-        } catch (IOException e) {
-            MinecraftServer.getExceptionManager().handleException(e);
-        }
     }
 
     public void setConnectionFactory(ConnectionFactory connectionFactory) {
