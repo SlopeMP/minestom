@@ -3,6 +3,7 @@ package net.minestom.server.network.player;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.minestom.server.MinecraftServer;
+import net.minestom.server.network.socket.ClientInfo;
 import net.minestom.server.crypto.PlayerPublicKey;
 import net.minestom.server.entity.Entity;
 import net.minestom.server.entity.Player;
@@ -110,18 +111,15 @@ public abstract class PlayerConnection {
     }
 
     // The handshake and packet codec use the backend protocol. These values describe the frontend.
-    private int clientProtocol = MinecraftServer.PROTOCOL_VERSION;
-    private String clientVersion = MinecraftServer.VERSION_NAME;
+    private ClientInfo client = new ClientInfo(MinecraftServer.PROTOCOL_VERSION, MinecraftServer.VERSION_NAME, name -> null);
 
-    public final void setClientVersion(int protocol, String version) {
-        clientProtocol = protocol;
-        clientVersion = version;
-    }
+    public final void setClientInfo(ClientInfo client) { this.client = client; }
 
-    public final int clientProtocol() { return clientProtocol; }
+    public final ClientInfo clientInfo() { return client; }
 
-    public final String clientVersion() { return clientVersion; }
+    public final int clientProtocol() { return client.protocol(); }
 
+    public final String clientVersion() { return client.version(); }
 
     /**
      * Gets the server address that the client used to connect.

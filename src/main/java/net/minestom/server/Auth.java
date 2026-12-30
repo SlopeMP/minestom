@@ -22,6 +22,9 @@ import static net.minestom.server.network.NetworkBuffer.RAW_BYTES;
 import static net.minestom.server.network.NetworkBuffer.VAR_INT;
 
 public sealed interface Auth {
+    /** Only accepts profiles authenticated at the embedded ViaProxy endpoint. */
+    record ViaProxy() implements Auth {}
+
     record Offline() implements Auth {
     }
 

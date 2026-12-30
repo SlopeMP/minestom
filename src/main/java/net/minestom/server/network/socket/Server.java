@@ -58,7 +58,7 @@ public final class Server {
         Objects.requireNonNull(socketAddress);
     }
 
-    public void accept(SocketChannel client, int protocol, String version) throws IOException {
+    public void accept(SocketChannel client, ClientInfo info) throws IOException {
         if (!isOpen() || !client.isOpen()) {
             client.close();
             return;
@@ -71,7 +71,7 @@ public final class Server {
             client.close();
             return;
         }
-        connection.setClientVersion(protocol, version);
+        connection.setClientInfo(info);
         reference.set(connection);
         reader.start();
         writer.start();

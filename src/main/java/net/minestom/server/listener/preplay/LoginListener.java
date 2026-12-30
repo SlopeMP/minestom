@@ -97,8 +97,18 @@ public final class LoginListener {
                 final GameProfile bungeeProfile = ((PlayerSocketConnection) connection).gameProfile();
                 assert bungeeProfile != null;
                 gameProfile = new GameProfile(bungeeProfile.uuid(), packet.username(), bungeeProfile.properties());
+            } else if (auth instanceof Auth.ViaProxy) {
+                UUID verified = connection.clientInfo().verifiedIdentity().apply(packet.username());
+                if (verified == null) {
+                    connection.kick(INVALID_PROXY_RESPONSE);
+                    return;
+                }
+                gameProfile = new GameProfile(verified, packet.username());
             } else {
-                gameProfile = new GameProfile(packet.profileId(), packet.username());
+                // Older protocol translators may synthesize a zero UUID. Never trust the login packet.
+                UUID offline = UUID.nameUUIDFromBytes(("OfflinePlayer:" + packet.username())
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                gameProfile = new GameProfile(offline, packet.username());
             }
             enterConfig(connection, gameProfile);
         }

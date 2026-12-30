@@ -208,6 +208,7 @@ final class ServerProcessImpl implements ServerProcess, Registries.Delegating {
         final String brand = MinecraftServer.getBrandName();
         LOGGER.info("Starting {} ({}) server.", brand, Git.version());
         switch (auth) {
+            case Auth.ViaProxy _ -> LOGGER.info("Running in online mode with ViaProxy authentication.");
             case Auth.Offline _ ->
                     LOGGER.info("Running in offline mode. Beware that this is not secure and players can impersonate each other.");
             case Auth.Online _ -> LOGGER.info("Running in online mode with Mojang's authentication.");
