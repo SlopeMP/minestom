@@ -402,7 +402,11 @@ public final class MinecraftServer implements MinecraftConstants {
     public void start(SocketAddress address) {
         serverProcess.start(address);
         serverProcess.dispatcher().start();
-        new TickSchedulerThread(serverProcess).start();
+        var tickScheduler = new TickSchedulerThread(serverProcess);
+        if (serverProcess instanceof ServerProcessImpl impl) {
+            impl.setTickSchedulerThread(tickScheduler);
+        }
+        tickScheduler.start();
     }
 
     public void start(String address, int port) {

@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.IntFunction;
 
 final class ThreadDispatcherImpl<P, E extends Tickable> implements ThreadDispatcher<P, E> {
@@ -122,6 +123,18 @@ final class ThreadDispatcherImpl<P, E extends Tickable> implements ThreadDispatc
     @Override
     public synchronized void shutdown() {
         this.threads.forEach(TickThread::shutdown);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        for (TickThread thread : this.threads) {
+            if (thread == Thread.currentThread() || !thread.isAlive()) continue;
+            long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+            if (remainingMs <= 0) break;
+            try {
+                thread.join(remainingMs);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
     }
 
     private TickThread retrieveThread(P partition) {

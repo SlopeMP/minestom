@@ -48,7 +48,7 @@ public final class TickSchedulerThread extends MinestomThread {
 
     private void waitUntilNextTick(long nextTickTimeNanos) {
         long currentTime;
-        while ((currentTime = System.nanoTime()) < nextTickTimeNanos) {
+        while (serverProcess.isAlive() && (currentTime = System.nanoTime()) < nextTickTimeNanos) {
             long remainingTime = nextTickTimeNanos - currentTime;
             // Sleep less the closer we are to the next tick
             long remainingMilliseconds = remainingTime / 1_000_000L;
@@ -62,6 +62,7 @@ public final class TickSchedulerThread extends MinestomThread {
         try {
             Thread.sleep(time);
         } catch (InterruptedException e) {
+            if (!serverProcess.isAlive()) return;
             serverProcess.exception().handleException(e);
         }
     }

@@ -16,11 +16,16 @@ import java.net.SocketAddress;
 import java.nio.channels.ClosedChannelException;
 import java.nio.channels.SocketChannel;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 public final class Server {
     private volatile ConnectionFactory connectionFactory = PlayerSocketConnection::new;
     private volatile boolean stop;
+    private final Set<PlayerSocketConnection> connections = ConcurrentHashMap.newKeySet();
+    private final Set<Thread> ioThreads = ConcurrentHashMap.newKeySet();
 
     private final PacketParser.Client packetParser;
 
@@ -73,29 +78,44 @@ public final class Server {
         }
         connection.setClientInfo(info);
         reference.set(connection);
+        connections.add(connection);
+        ioThreads.add(reader);
+        ioThreads.add(writer);
+        if (!isOpen()) {
+            connections.remove(connection);
+            ioThreads.remove(reader);
+            ioThreads.remove(writer);
+            connection.disconnect();
+            client.close();
+            return;
+        }
         reader.start();
         writer.start();
     }
 
     private void playerReadLoop(PlayerSocketConnection connection) {
         Objects.requireNonNull(connection, "connection cannot be null");
-        while (!stop) {
-            try {
-                // Read & process packets
-                connection.read(packetParser);
-            } catch (ClosedChannelException | EOFException _) {
-                connection.disconnect(); // We closed the socket during read, just exit.
-                break;
-            } catch (IOException e) {
-                if (!ServerProperties.SUPPRESS_CONNECTION_IO_ERRORS.get())
+        try {
+            while (!stop) {
+                try {
+                    // Read & process packets
+                    connection.read(packetParser);
+                } catch (ClosedChannelException | EOFException _) {
+                    connection.disconnect(); // We closed the socket during read, just exit.
+                    break;
+                } catch (IOException e) {
+                    if (!ServerProperties.SUPPRESS_CONNECTION_IO_ERRORS.get())
+                        MinecraftServer.getExceptionManager().handleException(e);
+                    connection.disconnect();
+                    break;
+                } catch (Throwable e) {
                     MinecraftServer.getExceptionManager().handleException(e);
-                connection.disconnect();
-                break;
-            } catch (Throwable e) {
-                MinecraftServer.getExceptionManager().handleException(e);
-                connection.disconnect();
-                break;
+                    connection.disconnect();
+                    break;
+                }
             }
+        } finally {
+            ioThreads.remove(Thread.currentThread());
         }
     }
 
@@ -132,6 +152,8 @@ public final class Server {
             }
         } finally {
             connection.cleanup(); // Cleanup pooling
+            connections.remove(connection);
+            ioThreads.remove(Thread.currentThread());
         }
     }
 
@@ -141,6 +163,26 @@ public final class Server {
 
     public void stop() {
         this.stop = true;
+        for (PlayerSocketConnection connection : connections) {
+            connection.disconnect();
+            try {
+                connection.getChannel().close();
+            } catch (IOException _) {
+                // Ignore close errors during shutdown
+            }
+        }
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        for (Thread thread : ioThreads) {
+            if (thread == Thread.currentThread() || !thread.isAlive()) continue;
+            long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+            if (remainingMs <= 0) break;
+            try {
+                thread.join(remainingMs);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
     }
 
     public void setConnectionFactory(ConnectionFactory connectionFactory) {

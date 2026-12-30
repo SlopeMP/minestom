@@ -33,10 +33,12 @@ import net.minestom.server.snapshot.SnapshotUpdater;
 import net.minestom.server.thread.Acquirable;
 import net.minestom.server.thread.ThreadDispatcher;
 import net.minestom.server.thread.ThreadProvider;
+import net.minestom.server.thread.TickThread;
 import net.minestom.server.timer.SchedulerManager;
 import net.minestom.server.utils.PacketViewableUtils;
 import net.minestom.server.utils.collection.MappedCollection;
 import net.minestom.server.utils.time.Tick;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -44,6 +46,7 @@ import java.io.IOException;
 import java.net.SocketAddress;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -77,6 +80,8 @@ final class ServerProcessImpl implements ServerProcess, Registries.Delegating {
 
     private final AtomicBoolean started = new AtomicBoolean();
     private final AtomicBoolean stopped = new AtomicBoolean();
+    private final CountDownLatch stopCompleted = new CountDownLatch(1);
+    private volatile @Nullable Thread tickSchedulerThread;
 
     public ServerProcessImpl(Auth auth) {
         this.auth = auth;
@@ -239,17 +244,45 @@ final class ServerProcessImpl implements ServerProcess, Registries.Delegating {
         if (ServerProperties.SHUTDOWN_ON_SIGNAL.get()) Runtime.getRuntime().addShutdownHook(new Thread(this::stop));
     }
 
+    void setTickSchedulerThread(Thread tickSchedulerThread) {
+        this.tickSchedulerThread = tickSchedulerThread;
+    }
+
     @Override
     public void stop() {
-        if (!stopped.compareAndSet(false, true)) return;
-        final String brand = MinecraftServer.getBrandName();
-        LOGGER.info("Stopping {} server.", brand);
-        scheduler.shutdown();
-        connection.shutdown();
-        server.stop();
-        LOGGER.info("Shutting down all thread pools.");
-        dispatcher.shutdown();
-        LOGGER.info("{} server stopped successfully.", brand);
+        if (!stopped.compareAndSet(false, true)) {
+            if (!(Thread.currentThread() instanceof TickThread) && Thread.currentThread() != tickSchedulerThread) {
+                try {
+                    stopCompleted.await(15, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return;
+        }
+        try {
+            final String brand = MinecraftServer.getBrandName();
+            LOGGER.info("Stopping {} server.", brand);
+            scheduler.shutdown();
+            connection.shutdown();
+            server.stop();
+            LOGGER.info("Shutting down all thread pools.");
+            Thread tickScheduler = this.tickSchedulerThread;
+            if (tickScheduler != null) {
+                tickScheduler.interrupt();
+                if (tickScheduler != Thread.currentThread() && !(Thread.currentThread() instanceof TickThread)) {
+                    try {
+                        tickScheduler.join(5000);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            }
+            dispatcher.shutdown();
+            LOGGER.info("{} server stopped successfully.", brand);
+        } finally {
+            stopCompleted.countDown();
+        }
     }
 
     @Override
